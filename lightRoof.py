@@ -17,8 +17,10 @@ mountingHoleDia = 3.0
 mountingHoleHeadDia = 6.0
 mountingHoleAngle = 90.0
 
+wallsupportCornerDiameter = 6.0
 
-def create_light_cover():
+
+def create_light_cover(roof=True, wallsupport=True,holes=True):
 
     HalfWidth = TotalWidth / 2.0
     AngleRad = math.radians(SlopeAngle)
@@ -58,67 +60,102 @@ def create_light_cover():
         # ----------------------------------------------------
         # Roof
         # ----------------------------------------------------
+        if roof:
+            with BuildSketch(Plane.XZ):
+                with BuildLine():
+                    Polyline(
+                        (-HalfWidth, 0),
+                        (0, RoofHeight),
+                        (HalfWidth, 0),
+                        (HalfWidth, -VerticalThickness),
+                        (0, RoofHeight - VerticalThickness),
+                        (-HalfWidth, -VerticalThickness),
+                        close=True
+                    )
+                make_face()
 
-        with BuildSketch(Plane.XZ):
-            with BuildLine():
-                Polyline(
-                    (-HalfWidth, 0),
-                    (0, RoofHeight),
-                    (HalfWidth, 0),
-                    (HalfWidth, -VerticalThickness),
-                    (0, RoofHeight - VerticalThickness),
-                    (-HalfWidth, -VerticalThickness),
-                    close=True
-                )
-            make_face()
+            extrude(amount=TotalDepth, dir=(0, 1, 0))
 
-        extrude(amount=TotalDepth, dir=(0, 1, 0))
 
-        # ----------------------------------------------------
-        # Wall support
-        # ----------------------------------------------------
-
-        with Locations(
-            (0, Thickness / 2, (WallTop - VerticalThickness) / 2)
-        ):
-            Box(
-                TotalWidth,
-                Thickness,
-                WallTop + VerticalThickness
-            )
-
-        # ----------------------------------------------------
-        # Mounting holes
+         # ----------------------------------------------------
+        # Wall support with rounded top corners
         # ----------------------------------------------------
 
-        for x in (-HoleX, HoleX):
+        CornerRadius = wallsupportCornerDiameter / 2.0
+        if wallsupport:
+            #with BuildSketch(Plane.XZ.offset(-Thickness)):
+            with BuildSketch(Plane.XZ):    
 
-            # Through hole, along Y axis
-            hole = (
-                Pos(x, Thickness, HoleZ)
-                * Rot(90, 0, 0)
-                * Cylinder(
-                    radius=mountingHoleDia / 2,
-                    height=Thickness,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN)
-                )
-            )
+                with BuildLine():
 
-            insert(hole, mode=Mode.SUBTRACT)
+                    # Bottom and right edge
+                    Polyline(
+                        (-HalfWidth, -VerticalThickness),
+                        (HalfWidth, -VerticalThickness),
+                        (HalfWidth, WallTop - CornerRadius)
+                    )
 
-            # Countersink on front face (Y = Thickness)
-            countersink = (
-                Pos(x, Thickness, HoleZ)
-                * Rot(90, 0, 0)
-                * Cone(
-                    bottom_radius=mountingHoleHeadDia / 2,
-                    top_radius=mountingHoleDia / 2,
-                    height=CountersinkDepth,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN)
-                )
-            )
+                    # Top right corner
+                    RadiusArc(
+                        (HalfWidth, WallTop - CornerRadius),
+                        (HalfWidth - CornerRadius, WallTop),
+                        -CornerRadius
+                    )
 
-            insert(countersink, mode=Mode.SUBTRACT)
+                    # Top edge
+                    Line(
+                        (HalfWidth - CornerRadius, WallTop),
+                        (-HalfWidth + CornerRadius, WallTop)
+                    )
+
+                    # Top left corner
+                    # RadiusArc(
+                    #     (-HalfWidth + CornerRadius, WallTop),
+                    #     (-HalfWidth, WallTop - CornerRadius),
+                    #     CornerRadius
+                    # )
+                    RadiusArc(
+                        (-HalfWidth + CornerRadius, WallTop),
+                        (-HalfWidth, WallTop - CornerRadius),
+                        -CornerRadius
+                        )
+
+                    # Left edge
+                    Line(
+                        (-HalfWidth, WallTop - CornerRadius),
+                        (-HalfWidth, -VerticalThickness)
+                    )
+
+                make_face()
+
+            extrude(amount=Thickness, dir=(0, 1, 0))
+
+            # ----------------------------------------------------
+            # Mounting holes
+            # ----------------------------------------------------
+            if holes:
+                for x in (-HoleX, HoleX):
+
+                    # Through hole
+                    with Locations((x, Thickness, HoleZ)):
+                        Cylinder(
+                            radius=mountingHoleDia / 2,
+                            height=Thickness,
+                            rotation=(90, 0, 0),
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            mode=Mode.SUBTRACT
+                        )
+
+                    # Countersink
+                    with Locations((x, Thickness, HoleZ)):
+                        Cone(
+                            bottom_radius=mountingHoleHeadDia / 2,
+                            top_radius=mountingHoleDia / 2,
+                            height=CountersinkDepth,
+                            rotation=(90, 0, 0),
+                            align=(Align.CENTER, Align.CENTER, Align.MIN),
+                            mode=Mode.SUBTRACT
+                        )
 
     return cover.part
 
