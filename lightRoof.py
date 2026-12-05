@@ -15,8 +15,8 @@ wallSupportBelowRoof = 3.0
 
 # Mounting holes
 mountingHoleOffset = 20.0
-mountingHoleDia = 3.0
-mountingHoleHeadDia = 6.0
+mountingHoleDia = 4.1
+mountingHoleHeadDia = 8.0
 mountingHoleAngle = 90.0
 
 # Wall support
