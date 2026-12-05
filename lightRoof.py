@@ -1,6 +1,7 @@
 from build123d import *
 import math
 
+
 # ============================================================
 # Parameters (mm / degrees)
 # ============================================================
@@ -9,7 +10,7 @@ TotalWidth = 200.0
 SlopeAngle = 15.0
 TotalDepth = 200.0
 Thickness = 3.0
-WallSupportHeight = 60.0
+WallSupportHeight = 30.0
 
 # Mounting holes
 mountingHoleOffset = 20.0
@@ -17,154 +18,438 @@ mountingHoleDia = 3.0
 mountingHoleHeadDia = 6.0
 mountingHoleAngle = 90.0
 
+# Wall support
 wallsupportCornerDiameter = 6.0
 
+# Roof
+baseRoofFilledDia = 4.0
+roofFrontRoundDia = 10.0
+roofAngle = 5.0
 
-def create_light_cover(roof=True, wallsupport=True,holes=True):
+# Lower fillet safety factor
+maxFilletSafetyFactor = 0.95
 
-    HalfWidth = TotalWidth / 2.0
-    AngleRad = math.radians(SlopeAngle)
 
-    RoofHeight = HalfWidth * math.tan(AngleRad)
-    VerticalThickness = Thickness / math.cos(AngleRad)
+# ============================================================
+# Calculated dimensions
+# ============================================================
 
-    WallTop = RoofHeight + WallSupportHeight
+def calculate_dimensions():
 
-    # ========================================================
-    # Mounting hole calculations
-    # ========================================================
+    half_width = TotalWidth / 2.0
+    slope_rad = math.radians(SlopeAngle)
+    roof_angle_rad = math.radians(roofAngle)
 
-    HoleX = HalfWidth - mountingHoleOffset
-    HoleZ = WallTop - mountingHoleOffset
+    roof_height = half_width * math.tan(slope_rad)
+    vertical_thickness = Thickness / math.cos(slope_rad)
 
-    CountersinkDepth = (
+    wall_top = roof_height + WallSupportHeight
+
+    roof_direction = (
+        0,
+        math.cos(roof_angle_rad),
+        -math.sin(roof_angle_rad)
+    )
+
+    return {
+        "half_width": half_width,
+        "roof_height": roof_height,
+        "vertical_thickness": vertical_thickness,
+        "wall_top": wall_top,
+        "roof_direction": roof_direction,
+        "roof_angle_rad": roof_angle_rad,
+        "slope_rad": slope_rad,
+    }
+
+
+# ============================================================
+# Roof
+# ============================================================
+
+def create_roof(d):
+
+    half_width = d["half_width"]
+    roof_height = d["roof_height"]
+    vertical_thickness = d["vertical_thickness"]
+
+    with BuildPart() as roof_part:
+
+        with BuildSketch(Plane.XZ):
+
+            with BuildLine():
+                Polyline(
+                    (-half_width, 0),
+                    (0, roof_height),
+                    (half_width, 0),
+                    (half_width, -vertical_thickness),
+                    (0, roof_height - vertical_thickness),
+                    (-half_width, -vertical_thickness),
+                    close=True
+                )
+
+            make_face()
+
+        extrude(
+            amount=TotalDepth,
+            dir=d["roof_direction"]
+        )
+
+        # Round front corners
+        if roofFrontRoundDia > 0:
+            round_roof_front(roof_part, d)
+
+    return roof_part.part
+
+
+# ============================================================
+# Roof front corner rounding
+# ============================================================
+
+def round_roof_front(part, d):
+
+    radius = roofFrontRoundDia / 2.0
+    half_width = d["half_width"]
+
+    front_y = max(v.Y for v in part.part.vertices())
+
+    front_edges = []
+
+    for edge in part.edges():
+
+        if edge.geom_type != GeomType.LINE:
+            continue
+
+        vertices = edge.vertices()
+
+        if len(vertices) != 2:
+            continue
+
+        p1, p2 = vertices
+
+        at_front = (
+            abs(p1.Y - front_y) < 0.01
+            and abs(p2.Y - front_y) < 0.01
+        )
+
+        at_side = (
+            abs(abs(p1.X) - half_width) < 0.01
+            and abs(abs(p2.X) - half_width) < 0.01
+        )
+
+        is_vertical = (
+            abs(p1.X - p2.X) < 0.01
+            and abs(p1.Y - p2.Y) < 0.01
+            and abs(p1.Z - p2.Z) > 0.01
+        )
+
+        if at_front and at_side and is_vertical:
+            front_edges.append(edge)
+
+    if len(front_edges) != 2:
+        raise ValueError(
+            f"Expected 2 front roof edges, found {len(front_edges)}"
+        )
+
+    fillet(front_edges, radius=radius)
+
+
+# ============================================================
+# Wall support
+# ============================================================
+
+def create_wall_support(d):
+
+    half_width = d["half_width"]
+    wall_top = d["wall_top"]
+    vertical_thickness = d["vertical_thickness"]
+
+    corner_radius = wallsupportCornerDiameter / 2.0
+
+    with BuildPart() as wall_part:
+
+        with BuildSketch(Plane.XZ):
+
+            with BuildLine():
+
+                Polyline(
+                    (-half_width, -vertical_thickness),
+                    (half_width, -vertical_thickness),
+                    (half_width, wall_top - corner_radius)
+                )
+
+                RadiusArc(
+                    (half_width, wall_top - corner_radius),
+                    (half_width - corner_radius, wall_top),
+                    -corner_radius
+                )
+
+                Line(
+                    (half_width - corner_radius, wall_top),
+                    (-half_width + corner_radius, wall_top)
+                )
+
+                RadiusArc(
+                    (-half_width + corner_radius, wall_top),
+                    (-half_width, wall_top - corner_radius),
+                    -corner_radius
+                )
+
+                Line(
+                    (-half_width, wall_top - corner_radius),
+                    (-half_width, -vertical_thickness)
+                )
+
+            make_face()
+
+        extrude(
+            amount=Thickness,
+            dir=(0, 1, 0)
+        )
+
+    return wall_part.part
+
+
+# ============================================================
+# Find roof-to-wall junction edges
+# ============================================================
+
+def find_roof_junction_edges(part, d, upper=True):
+
+    half_width = d["half_width"]
+    roof_height = d["roof_height"]
+    vertical_thickness = d["vertical_thickness"]
+
+    slope_rad = d["slope_rad"]
+    roof_angle_rad = d["roof_angle_rad"]
+
+    edges_found = []
+
+    # The roof drops as Y increases.
+    junction_drop = Thickness * math.tan(roof_angle_rad)
+
+    for edge in part.edges():
+
+        if edge.geom_type != GeomType.LINE:
+            continue
+
+        vertices = edge.vertices()
+
+        if len(vertices) != 2:
+            continue
+
+        p1, p2 = vertices
+
+        # Junction is on the front face of the wall support
+        if not (
+            abs(p1.Y - Thickness) < 0.01
+            and abs(p2.Y - Thickness) < 0.01
+        ):
+            continue
+
+        # Only select the two long sloping edges
+        if not (
+            half_width * 0.9 < edge.length < half_width * 1.5
+        ):
+            continue
+
+        # Calculate expected roof surface height
+        mid_x = (p1.X + p2.X) / 2.0
+        mid_z = (p1.Z + p2.Z) / 2.0
+
+        expected_upper_z = (
+            roof_height
+            - abs(mid_x) * math.tan(slope_rad)
+            - junction_drop
+        )
+
+        expected_lower_z = (
+            expected_upper_z - vertical_thickness
+        )
+
+        expected_z = (
+            expected_upper_z if upper else expected_lower_z
+        )
+
+        if abs(mid_z - expected_z) < 0.05:
+            edges_found.append(edge)
+
+    return edges_found
+
+
+# ============================================================
+# Upper roof fillet
+# ============================================================
+
+def fillet_roof_upper(part, d):
+
+    if baseRoofFilledDia <= 0:
+        return
+
+    radius = baseRoofFilledDia / 2.0
+
+    edges = find_roof_junction_edges(
+        part,
+        d,
+        upper=True
+    )
+
+    print(f"Upper fillet edges found: {len(edges)}")
+
+    if len(edges) != 2:
+        raise ValueError(
+            f"Expected 2 upper roof edges, found {len(edges)}"
+        )
+
+    fillet(edges, radius=radius)
+
+    print(f"Upper fillet radius: {radius:.3f} mm")
+
+
+# ============================================================
+# Lower roof fillet
+# ============================================================
+
+def fillet_roof_lower(part, d):
+
+    edges = find_roof_junction_edges(
+        part,
+        d,
+        upper=False
+    )
+
+    print(f"Lower fillet edges found: {len(edges)}")
+
+    if len(edges) != 2:
+        raise ValueError(
+            f"Expected 2 lower roof edges, found {len(edges)}"
+        )
+
+    # Find maximum possible fillet radius
+    maximum_radius = part.part.max_fillet(edges)
+
+    # Use slightly less than the maximum to avoid
+    # numerical problems at the geometric limit.
+    radius = maximum_radius * maxFilletSafetyFactor
+
+    if radius <= 0:
+        raise ValueError("No valid lower fillet radius found")
+
+    print(f"Maximum lower fillet radius: {maximum_radius:.3f} mm")
+    print(f"Applied lower fillet radius: {radius:.3f} mm")
+
+    fillet(edges, radius=radius)
+
+
+# ============================================================
+# Mounting holes
+# ============================================================
+
+def create_mounting_holes(d):
+
+    half_width = d["half_width"]
+    wall_top = d["wall_top"]
+
+    hole_x = half_width - mountingHoleOffset
+    hole_z = wall_top - mountingHoleOffset
+
+    if mountingHoleDia <= 0:
+        raise ValueError("Invalid mounting hole diameter")
+
+    if mountingHoleHeadDia <= mountingHoleDia:
+        raise ValueError("Invalid countersink diameter")
+
+    countersink_depth = (
         (mountingHoleHeadDia - mountingHoleDia) / 2.0
         / math.tan(math.radians(mountingHoleAngle / 2.0))
     )
 
-    if mountingHoleDia <= 0 or mountingHoleHeadDia <= mountingHoleDia:
-        raise ValueError("Invalid mounting hole diameters")
-
-    if CountersinkDepth > Thickness:
-        raise ValueError("Countersink is deeper than wall thickness")
+    if countersink_depth > Thickness:
+        raise ValueError("Countersink exceeds wall thickness")
 
     if mountingHoleOffset <= mountingHoleHeadDia / 2:
-        raise ValueError("Mounting holes are too close to the edges")
+        raise ValueError("Mounting holes too close to edges")
 
-    # ========================================================
-    # Create model
-    # ========================================================
+    for x in (-hole_x, hole_x):
+
+        # Through hole
+        with Locations((x, Thickness, hole_z)):
+            Cylinder(
+                radius=mountingHoleDia / 2,
+                height=Thickness,
+                rotation=(90, 0, 0),
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.SUBTRACT
+            )
+
+        # Countersink
+        with Locations((x, Thickness, hole_z)):
+            Cone(
+                bottom_radius=mountingHoleHeadDia / 2,
+                top_radius=mountingHoleDia / 2,
+                height=countersink_depth,
+                rotation=(90, 0, 0),
+                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                mode=Mode.SUBTRACT
+            )
+
+
+# ============================================================
+# Main model assembly
+# ============================================================
+
+def create_light_cover(
+    roof=True,
+    wallsupport=True,
+    holes=True,
+    upper_fillet=False,
+    lower_fillet=False
+):
+
+    d = calculate_dimensions()
 
     with BuildPart() as cover:
 
-        # ----------------------------------------------------
         # Roof
-        # ----------------------------------------------------
         if roof:
-            with BuildSketch(Plane.XZ):
-                with BuildLine():
-                    Polyline(
-                        (-HalfWidth, 0),
-                        (0, RoofHeight),
-                        (HalfWidth, 0),
-                        (HalfWidth, -VerticalThickness),
-                        (0, RoofHeight - VerticalThickness),
-                        (-HalfWidth, -VerticalThickness),
-                        close=True
-                    )
-                make_face()
+            insert(create_roof(d))
 
-            extrude(amount=TotalDepth, dir=(0, 1, 0))
-
-
-         # ----------------------------------------------------
-        # Wall support with rounded top corners
-        # ----------------------------------------------------
-
-        CornerRadius = wallsupportCornerDiameter / 2.0
+        # Wall support
         if wallsupport:
-            #with BuildSketch(Plane.XZ.offset(-Thickness)):
-            with BuildSketch(Plane.XZ):    
+            insert(create_wall_support(d))
 
-                with BuildLine():
+        # Roof-to-wall fillets
+        if roof and wallsupport:
 
-                    # Bottom and right edge
-                    Polyline(
-                        (-HalfWidth, -VerticalThickness),
-                        (HalfWidth, -VerticalThickness),
-                        (HalfWidth, WallTop - CornerRadius)
-                    )
+            if upper_fillet:
+                fillet_roof_upper(cover, d)
 
-                    # Top right corner
-                    RadiusArc(
-                        (HalfWidth, WallTop - CornerRadius),
-                        (HalfWidth - CornerRadius, WallTop),
-                        -CornerRadius
-                    )
+            if lower_fillet:
+                fillet_roof_lower(cover, d)
 
-                    # Top edge
-                    Line(
-                        (HalfWidth - CornerRadius, WallTop),
-                        (-HalfWidth + CornerRadius, WallTop)
-                    )
-
-                    # Top left corner
-                    # RadiusArc(
-                    #     (-HalfWidth + CornerRadius, WallTop),
-                    #     (-HalfWidth, WallTop - CornerRadius),
-                    #     CornerRadius
-                    # )
-                    RadiusArc(
-                        (-HalfWidth + CornerRadius, WallTop),
-                        (-HalfWidth, WallTop - CornerRadius),
-                        -CornerRadius
-                        )
-
-                    # Left edge
-                    Line(
-                        (-HalfWidth, WallTop - CornerRadius),
-                        (-HalfWidth, -VerticalThickness)
-                    )
-
-                make_face()
-
-            extrude(amount=Thickness, dir=(0, 1, 0))
-
-            # ----------------------------------------------------
-            # Mounting holes
-            # ----------------------------------------------------
-            if holes:
-                for x in (-HoleX, HoleX):
-
-                    # Through hole
-                    with Locations((x, Thickness, HoleZ)):
-                        Cylinder(
-                            radius=mountingHoleDia / 2,
-                            height=Thickness,
-                            rotation=(90, 0, 0),
-                            align=(Align.CENTER, Align.CENTER, Align.MIN),
-                            mode=Mode.SUBTRACT
-                        )
-
-                    # Countersink
-                    with Locations((x, Thickness, HoleZ)):
-                        Cone(
-                            bottom_radius=mountingHoleHeadDia / 2,
-                            top_radius=mountingHoleDia / 2,
-                            height=CountersinkDepth,
-                            rotation=(90, 0, 0),
-                            align=(Align.CENTER, Align.CENTER, Align.MIN),
-                            mode=Mode.SUBTRACT
-                        )
+        # Mounting holes
+        if wallsupport and holes:
+            create_mounting_holes(d)
 
     return cover.part
 
 
+# ============================================================
+# Main
+# ============================================================
+
 def main():
 
-    result = create_light_cover()
+    result = create_light_cover(
+        roof=True,
+        wallsupport=True,
+        holes=True,
+        upper_fillet=False,
+        lower_fillet=False
+    )
 
     export_stl(result, "light_cover.stl")
+
+    print("Model exported: light_cover.stl")
 
 
 if __name__ == "__main__":
