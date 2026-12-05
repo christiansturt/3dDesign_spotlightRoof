@@ -11,6 +11,7 @@ SlopeAngle = 15.0
 TotalDepth = 200.0
 Thickness = 3.0
 WallSupportHeight = 30.0
+wallSupportBelowRoof = 3.0
 
 # Mounting holes
 mountingHoleOffset = 20.0
@@ -22,7 +23,7 @@ mountingHoleAngle = 90.0
 wallsupportCornerDiameter = 6.0
 
 # Roof
-baseRoofFilledDia = 4.0
+baseRoofFilledDia = 6.0
 roofFrontRoundDia = 10.0
 roofAngle = 5.0
 
@@ -44,6 +45,7 @@ def calculate_dimensions():
     vertical_thickness = Thickness / math.cos(slope_rad)
 
     wall_top = roof_height + WallSupportHeight
+    wall_bottom = -vertical_thickness - wallSupportBelowRoof
 
     roof_direction = (
         0,
@@ -56,6 +58,7 @@ def calculate_dimensions():
         "roof_height": roof_height,
         "vertical_thickness": vertical_thickness,
         "wall_top": wall_top,
+        "wall_bottom": wall_bottom,
         "roof_direction": roof_direction,
         "roof_angle_rad": roof_angle_rad,
         "slope_rad": slope_rad,
@@ -156,12 +159,14 @@ def round_roof_front(part, d):
 # ============================================================
 # Wall support
 # ============================================================
-
 def create_wall_support(d):
 
     half_width = d["half_width"]
     wall_top = d["wall_top"]
     vertical_thickness = d["vertical_thickness"]
+
+    # Extend wall support below the lowest roof edge
+    wall_bottom = -vertical_thickness - wallSupportBelowRoof
 
     corner_radius = wallsupportCornerDiameter / 2.0
 
@@ -171,36 +176,42 @@ def create_wall_support(d):
 
             with BuildLine():
 
+                # Bottom and right edge
                 Polyline(
-                    (-half_width, -vertical_thickness),
-                    (half_width, -vertical_thickness),
+                    (-half_width, wall_bottom),
+                    (half_width, wall_bottom),
                     (half_width, wall_top - corner_radius)
                 )
 
+                # Top right rounded corner
                 RadiusArc(
                     (half_width, wall_top - corner_radius),
                     (half_width - corner_radius, wall_top),
                     -corner_radius
                 )
 
+                # Top edge
                 Line(
                     (half_width - corner_radius, wall_top),
                     (-half_width + corner_radius, wall_top)
                 )
 
+                # Top left rounded corner
                 RadiusArc(
                     (-half_width + corner_radius, wall_top),
                     (-half_width, wall_top - corner_radius),
                     -corner_radius
                 )
 
+                # Left edge
                 Line(
                     (-half_width, wall_top - corner_radius),
-                    (-half_width, -vertical_thickness)
+                    (-half_width, wall_bottom)
                 )
 
             make_face()
 
+        # Extrude wall support towards the roof
         extrude(
             amount=Thickness,
             dir=(0, 1, 0)
@@ -308,7 +319,6 @@ def fillet_roof_upper(part, d):
 # ============================================================
 # Lower roof fillet
 # ============================================================
-
 def fillet_roof_lower(part, d):
 
     edges = find_roof_junction_edges(
@@ -324,20 +334,38 @@ def fillet_roof_lower(part, d):
             f"Expected 2 lower roof edges, found {len(edges)}"
         )
 
-    # Find maximum possible fillet radius
-    maximum_radius = part.part.max_fillet(edges)
+    # Start with a radius equal to half the roof thickness.
+    # Reduce progressively until a valid fillet is found.
+    radius = Thickness / 2.0
 
-    # Use slightly less than the maximum to avoid
-    # numerical problems at the geometric limit.
-    radius = maximum_radius * maxFilletSafetyFactor
+    min_radius = 0.1
+    reduction_factor = 0.8
 
-    if radius <= 0:
-        raise ValueError("No valid lower fillet radius found")
+    while radius >= min_radius:
 
-    print(f"Maximum lower fillet radius: {maximum_radius:.3f} mm")
-    print(f"Applied lower fillet radius: {radius:.3f} mm")
+        try:
+            fillet(edges, radius=radius)
 
-    fillet(edges, radius=radius)
+            print(
+                f"Lower fillet successfully applied: "
+                f"{radius:.3f} mm"
+            )
+
+            return
+
+        except (ValueError, RuntimeError):
+
+            print(
+                f"Lower fillet failed at radius "
+                f"{radius:.3f} mm"
+            )
+
+            radius *= reduction_factor
+
+    raise ValueError(
+        "Unable to create lower roof fillet "
+        "even with a radius of 0.1 mm"
+    )
 
 
 # ============================================================
@@ -443,8 +471,8 @@ def main():
         roof=True,
         wallsupport=True,
         holes=True,
-        upper_fillet=False,
-        lower_fillet=False
+        upper_fillet=True,
+        lower_fillet=True
     )
 
     export_stl(result, "light_cover.stl")
