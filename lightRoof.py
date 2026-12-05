@@ -10,7 +10,7 @@ TotalWidth = 200.0
 SlopeAngle = 15.0
 TotalDepth = 200.0
 Thickness = 3.0
-WallSupportHeight = 30.0
+WallSupportHeight = 20.0
 wallSupportBelowRoof = 3.0
 
 # Mounting holes
@@ -23,9 +23,10 @@ mountingHoleAngle = 90.0
 wallsupportCornerDiameter = 6.0
 
 # Roof
-baseRoofFilledDia = 6.0
+baseRoofFilledDia = 12.0
 roofFrontRoundDia = 10.0
 roofAngle = 5.0
+vsupport = 15.0
 
 # Lower fillet safety factor
 maxFilletSafetyFactor = 0.95
@@ -68,42 +69,65 @@ def calculate_dimensions():
 # ============================================================
 # Roof
 # ============================================================
-
 def create_roof(d):
 
     half_width = d["half_width"]
     roof_height = d["roof_height"]
     vertical_thickness = d["vertical_thickness"]
 
+    # Calculate the reinforcement geometry
+    support_half_width = vsupport / 2.0
+
+    if vsupport < 0 or vsupport >= TotalWidth:
+        raise ValueError("vsupport must be between 0 and TotalWidth")
+
+    # Height of the underside of the reinforcement
+    support_bottom = (
+        roof_height
+        - vertical_thickness
+        - support_half_width * math.tan(math.radians(SlopeAngle))
+    )
+
     with BuildPart() as roof_part:
 
         with BuildSketch(Plane.XZ):
 
             with BuildLine():
+
                 Polyline(
+                    # Upper roof surface
                     (-half_width, 0),
                     (0, roof_height),
                     (half_width, 0),
+
+                    # Right roof edge
                     (half_width, -vertical_thickness),
-                    (0, roof_height - vertical_thickness),
+
+                    # Right underside of roof
+                    (support_half_width, support_bottom),
+
+                    # Flat underside of central reinforcement
+                    (-support_half_width, support_bottom),
+
+                    # Left underside of roof
                     (-half_width, -vertical_thickness),
+
                     close=True
                 )
 
             make_face()
 
+        # Extrude roof at the specified angle
         extrude(
             amount=TotalDepth,
             dir=d["roof_direction"]
         )
 
-        # Round front corners
+        # Round the front outer corners
         if roofFrontRoundDia > 0:
             round_roof_front(roof_part, d)
 
     return roof_part.part
-
-
 # ============================================================
 # Roof front corner rounding
 # ============================================================
