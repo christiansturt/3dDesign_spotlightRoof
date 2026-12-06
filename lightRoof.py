@@ -1,4 +1,5 @@
 from build123d import *
+from build123d import ExportSVG
 import math
 
 
@@ -30,6 +31,32 @@ vsupport = 15.0
 
 # Lower fillet safety factor
 maxFilletSafetyFactor = 0.95
+
+
+def export_sketch_svg(sketch,filename,dimensions=None,title=None):
+    # Rotate the XZ sketch onto the XY plane
+    svg_sketch = sketch.rotate(Axis.X, 90)
+
+    # Create SVG exporter
+    exporter = ExportSVG()
+
+    # Add drawing layer
+    exporter.add_layer(
+        "Sketch",
+        line_color=(0, 0, 0),
+        line_weight=0.5
+    )
+
+    # Export the sketch outlines
+    exporter.add_shape(
+        svg_sketch,
+        layer="Sketch"
+    )
+
+    # Write SVG file
+    exporter.write(filename)
+
+    print(f"SVG exported: {filename}")
 
 
 # ============================================================
@@ -90,7 +117,7 @@ def create_roof(d):
 
     with BuildPart() as roof_part:
 
-        with BuildSketch(Plane.XZ):
+        with BuildSketch(Plane.XZ) as roof_sketch:
 
             with BuildLine():
 
@@ -117,6 +144,10 @@ def create_roof(d):
 
             make_face()
 
+        export_sketch_svg(
+            roof_sketch.sketch,
+            "roof_profile.svg"
+            )
         # Extrude roof at the specified angle
         extrude(
             amount=TotalDepth,
@@ -196,7 +227,7 @@ def create_wall_support(d):
 
     with BuildPart() as wall_part:
 
-        with BuildSketch(Plane.XZ):
+        with BuildSketch(Plane.XZ) as wall_sketch:
 
             with BuildLine():
 
@@ -234,7 +265,10 @@ def create_wall_support(d):
                 )
 
             make_face()
-
+            export_sketch_svg(
+            wall_sketch.sketch,
+            "wall_profile.svg"
+            )
         # Extrude wall support towards the roof
         extrude(
             amount=Thickness,
