@@ -11,7 +11,7 @@ SlopeAngle = 15.0
 TotalDepth = 200.0
 Thickness = 3.0
 WallSupportHeight = 20.0
-wallSupportBelowRoof = 3.0
+wallSupportBelowRoof = 13.0
 
 # Mounting holes
 mountingHoleOffset = 20.0
